@@ -1372,6 +1372,19 @@
     render();
   }
 
+  const seenKey = (other) => `seen_${uid}_${other}`;
+  function isUnread(nick) {
+    const c = state.chats[nick]?.[0];
+    if (!c || !c.from || c.from === uid || state.blocked.includes(nick)) return false;
+    try { return c.at > Number(localStorage.getItem(seenKey(c.uid)) || 0); } catch (e) { return false; }
+  }
+  function markSeen(nick) {
+    const c = state.chats[nick]?.[0];
+    if (c && !document.hidden) { try { localStorage.setItem(seenKey(c.uid), c.at); } catch (e) {} }
+  }
+  const RED_DOT = '<span aria-label="Mensagem nova" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#e53935;flex:none"></span>';
+  document.addEventListener('visibilitychange', () => { if (uid) refresh(); });
+
   function buildPosts() {
     state.likes = {};
     const all = new Map([...rawPosts, ...rawMine].map(p => [p.id, p]));
@@ -1404,7 +1417,7 @@
       s.docs.forEach(d => {
         const c = d.data();
         const other = c.members.find(m => m !== uid);
-        state.chats[c.nicks[other]] = [{ text: c.last, at: c.at, uid: other, avatar: c.avatars[other] }];
+        state.chats[c.nicks[other]] = [{ from: c.from, text: c.last, at: c.at, uid: other, avatar: c.avatars[other] }];
       });
       refresh();
     }, fail));
@@ -1591,7 +1604,7 @@
         <button class="nav-btn ${active === 'home' ? 'active' : ''}" data-nav="home">${ICONS.home}<span>Home</span></button>
         <button class="nav-btn ${active === 'following' ? 'active' : ''}" data-nav="following">${ICONS.eye}<span>Seguindo</span></button>
         <button class="nav-btn ${active === 'games' ? 'active' : ''}" data-nav="games">${ICONS.gamepad}<span>Jogos</span></button>
-        <button class="nav-btn ${active === 'chats' ? 'active' : ''}" data-nav="chats">${ICONS.chat}<span>Chat</span></button>
+        <button class="nav-btn ${active === 'chats' ? 'active' : ''}" data-nav="chats">${ICONS.chat}<span>Chat ${Object.keys(state.chats).some(isUnread) ? RED_DOT : ''}</span></button>
       </nav>
     `;
   }
@@ -1795,6 +1808,8 @@
         <button class="btn-primary" id="btnSaveProfile">Salvar perfil</button>
         ${state.me ? `<button class="btn-outline btn-danger" id="btnLogout">Sair da conta</button>` : ''}
       </div>
+      ${state.blocked.length ? `<div style="padding:0 16px"><h3 class="sheet-title">Bloqueados</h3>
+        ${state.blocked.map(n => `<p>@${esc(n)} <button class="btn-outline" data-unblock="${esc(n)}">Desbloquear</button></p>`).join('')}</div>` : ''}
       ${state.me ? `<h3 class="sheet-title" style="padding:0 16px">Meus desabafos</h3>
         <main class="feed-list">${state.posts.filter(p => p.uid === uid).sort((a, b) => b.at - a.at).map(postRow).join('') || '<p style="padding:24px;text-align:center">Você ainda não publicou.</p>'}</main>` : ''}
     `;
@@ -1818,6 +1833,7 @@
             const av = last.avatar || (authorPost ? authorPost.avatar : PRESETS[0]);
             return `
               <div class="chat-list-item" data-open-chat="${esc(nick)}">
+                ${isUnread(nick) ? RED_DOT : ''}
                 ${renderAvatar(av)}
                 <div class="post-meta">
                   <div class="post-nick">@${esc(nick)}</div>
@@ -1840,6 +1856,7 @@
   }
 
   function renderChatRoom() {
+    markSeen(currentChatNick);
     const nick = currentChatNick;
     const msgs = chatMsgs;
     app.innerHTML = `
@@ -2027,6 +2044,12 @@
       return renderHome(false);
     }
 
+    const unblockBtn = t.closest('[data-unblock]');
+    if (unblockBtn) {
+      state.blocked = state.blocked.filter(n => n !== unblockBtn.dataset.unblock);
+      saveState();
+      return render();
+    }
     const delBtn = t.closest('[data-delete-post]');
     if (delBtn) return deletePost(delBtn.dataset.deletePost).catch(fail);
     const userBtn = t.closest('[data-user]');
@@ -2158,6 +2181,7 @@
     if (blockBtn) {
       const nick = blockBtn.dataset.blockNick;
       if (state.me && nick === state.me.nick) return;
+      if (!confirm('Bloquear esta pessoa? Você não verá mais os desabafos e comentários dela.')) return;
       state.blocked.push(nick);
       saveState();
       toast(`@${nick} foi bloqueado.`);
@@ -2220,7 +2244,7 @@
         members: [uid, other],
         nicks: { [uid]: state.me.nick, [other]: currentChatNick },
         avatars: { [uid]: state.me.avatar, [other]: otherAvatar },
-        last: text, at
+        last: text, at, from: uid
       })
         .then(() => ref.collection('messages').add({ uid, text, at }))
         .catch(e => { inp.value = text; fail(e); });
